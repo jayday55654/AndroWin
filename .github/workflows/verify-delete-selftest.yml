@@ -33,14 +33,17 @@ jobs:
             -d "{\"tag_name\":\"$TAG\",\"name\":\"verify delete self-test\",\"target_commitish\":\"$SHA\",\"prerelease\":true,\"draft\":false}" \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
           echo "RELEASE_ID=$release_id" >> "$GITHUB_ENV"
-          curl -fsS -X POST \
+          asset_id="$(curl -fsS -X POST \
             -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Content-Type: application/octet-stream" \
             --data-binary @/tmp/wrong.bin \
-            "https://uploads.github.com/repos/$REPO/releases/$release_id/assets?name=AndroWin-Full-arm64-debug.apk" > /dev/null
+            "https://uploads.github.com/repos/$REPO/releases/$release_id/assets?name=AndroWin-Full-arm64-debug.apk" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+          echo "ASSET_ID=$asset_id" >> "$GITHUB_ENV"
+          echo "wrong asset uploaded with id $asset_id"
           curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
             "https://api.github.com/repos/$REPO/releases/$release_id" \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin); print("assets before:", [(a["name"], a["size"]) for a in d["assets"]])'
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); print("assets before:", [(a["name"], a["id"], a["size"]) for a in d["assets"]])'
 
       - name: Put a different APK where the script looks for the checked one
         run: |
@@ -57,7 +60,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: bash scripts/verify_release_apk.sh
 
-      - name: Assert the asset is gone, the download is gone, the release stayed
+      - name: Assert the script failed and the wrong asset is really gone
         env:
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -71,10 +74,11 @@ jobs:
             | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("assets",[])))')"
           echo "assets left on the test release: $LEFT"
           [ "$LEFT" = "0" ] || { echo "the wrong asset is still on the release" >&2; exit 1; }
-          code="$(curl -s -o /dev/null -w '%{http_code}' -L \
-            "https://github.com/$REPO/releases/download/$TAG/AndroWin-Full-arm64-debug.apk")"
-          echo "download status: $code"
-          [ "$code" = "404" ] || { echo "the wrong asset is still downloadable" >&2; exit 1; }
+          code="$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases/assets/$ASSET_ID")"
+          echo "asset $ASSET_ID status: $code"
+          [ "$code" = "404" ] || { echo "asset $ASSET_ID still exists" >&2; exit 1; }
           echo "the script removed the wrong asset, kept the release, and failed the run"
 
       - name: Clean up the self-test release and tag
