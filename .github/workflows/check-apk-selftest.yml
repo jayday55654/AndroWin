@@ -3,11 +3,11 @@ name: "Self-test: APK check gates (wrong targetSdk)"
 # Dispatch only, by hand. Proves the targetSdk gate of
 # scripts/check_build_apk.sh against the real aapt2 from the Android SDK.
 #
-# The run makes two small fake APKs with the right name, package and minSdk:
-# one with targetSdk 35 (wrong) and one with targetSdk 28 (right). The check
-# must fail the run on the 35 one with the targetSdk message, and must get past
-# the targetSdk gate on the 28 one. Nothing is published and no release is
-# touched; the fake APKs stay in the runner.
+# The run makes two small fake APKs with the right name, package, minSdk and
+# version: one with targetSdk 35 (wrong) and one with targetSdk 28 (right). The
+# check must fail the run on the 35 one with the targetSdk message, and must
+# get past the targetSdk gate on the 28 one. Nothing is published and no
+# release is touched; the fake APKs stay in the runner.
 on:
   workflow_dispatch:
 
@@ -52,7 +52,8 @@ jobs:
             "$AAPT2" link -o "/tmp/apk-$target.apk" \
               --manifest "/tmp/manifest-$target.xml" \
               -I "$ANDROID_JAR" \
-              --min-sdk-version 26 --target-sdk-version "$target"
+              --min-sdk-version 26 --target-sdk-version "$target" \
+              --version-code 10007 --version-name 1.0.7
             echo "fake APK with targetSdk $target:"
             "$AAPT2" dump badging "/tmp/apk-$target.apk" | head -n 4
           done
@@ -61,7 +62,7 @@ jobs:
         id: check35
         continue-on-error: true
         env:
-          GITHUB_EVENT_NAME: push
+          EXPECTED_VERSION: v1.0.7
         run: |
           set -uo pipefail
           mkdir -p dist
@@ -84,7 +85,7 @@ jobs:
         id: check28
         continue-on-error: true
         env:
-          GITHUB_EVENT_NAME: push
+          EXPECTED_VERSION: v1.0.7
         run: |
           set -uo pipefail
           cp /tmp/apk-28.apk dist/AndroWin-Full-arm64-debug.apk
