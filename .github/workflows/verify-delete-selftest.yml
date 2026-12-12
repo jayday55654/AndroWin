@@ -66,13 +66,11 @@ jobs:
           set -euo pipefail
           echo "verify step outcome: $OUTCOME"
           [ "$OUTCOME" = "failure" ] || { echo "the script did not fail" >&2; exit 1; }
-          curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+          LEFT="$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
             "https://api.github.com/repos/$REPO/releases/$RELEASE_ID" \
-            | python3 -c 'import json,sys
-d=json.load(sys.stdin)
-names=[a["name"] for a in d.get("assets",[])]
-print("assets after:", names)
-raise SystemExit(0 if names == [] else 1)'
+            | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("assets",[])))')"
+          echo "assets left on the test release: $LEFT"
+          [ "$LEFT" = "0" ] || { echo "the wrong asset is still on the release" >&2; exit 1; }
           code="$(curl -s -o /dev/null -w '%{http_code}' -L \
             "https://github.com/$REPO/releases/download/$TAG/AndroWin-Full-arm64-debug.apk")"
           echo "download status: $code"
