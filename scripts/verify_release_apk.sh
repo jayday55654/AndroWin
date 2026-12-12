@@ -54,6 +54,9 @@ if [ "$downloaded" != 1 ]; then
   exit 1
 fi
 
+# Do not check the download link for a 404 after the delete. That link can
+# still answer 200 from a cached copy for a while, even after the asset is gone
+# from the release. The release API is the truth here, not the link.
 asset_id="$(curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN:-}" \
   -H "Accept: application/vnd.github+json" "$API" \
   | python3 -c 'import json, sys
