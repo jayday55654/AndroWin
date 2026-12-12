@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# Two runs on the same ref must not race on one release tag.
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: assembleDebug
