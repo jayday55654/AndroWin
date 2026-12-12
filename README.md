@@ -39,7 +39,7 @@ keeps a 4 GB phone from dying when both try to claim RAM.
 ## Install the APK
 
 1. Download `AndroWin-Full-arm64-debug.apk` from the
-   [v1.0.0 release](https://github.com/jayday55654/AndroWin/releases/tag/v1.0.0).
+   [latest release](https://github.com/jayday55654/AndroWin/releases/latest).
 2. Install it on an arm64 phone with Android 8.0 or newer. A 32-bit phone cannot
    install it.
 3. Android 14 and newer show "built for an older version of Android". Tap
@@ -64,6 +64,10 @@ python3 scripts/pack_jni_libs.py --source /path/to/arm64-payload
 CI: `.github/workflows/build-apk.yml` runs `scripts/fetch_and_pack_cloud.py`, then
 builds with Gradle 8.9 and JDK 17, and uploads `AndroWin-Full-arm64-debug`. The
 APK from CI already holds the payload, so the phone needs no Termux setup.
+
+The release tag sets the app version: `v1.0.3` builds an APK that reports
+version `1.0.3`. CI passes `-PappVersionName=<tag>`; a local build without it
+keeps `1.0.0`.
 
 ### Cloud payload
 
