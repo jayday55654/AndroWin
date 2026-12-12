@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compare the APK in a GitHub release with the APK the build checked.
-# Exit 0 when the bytes match. Otherwise remove the bad asset from the
-# release, so nobody can download it, and exit 1.
+# Exit 0 when the bytes match. When the published bytes are wrong, remove that
+# asset so nobody can download it, and exit 1. When the download itself fails,
+# leave the asset in place and exit 1.
 #
 # Env: REPO (owner/name), TAG (release tag), GITHUB_TOKEN (needs contents: write)
 # Arg 1: path of the checked APK, default dist/AndroWin-Full-arm64-debug.apk
@@ -19,16 +20,19 @@ TAG="${TAG:-}"
 URL="https://github.com/${REPO}/releases/download/${TAG}/${NAME}"
 API="https://api.github.com/repos/${REPO}/releases/tags/${TAG}"
 WANT="$(sha256sum "$APK" | awk '{print $1}')"
+TMP="$(mktemp)"
+trap 'rm -f "$TMP"' EXIT
 echo "checked APK sha256 $WANT"
 echo "download           $URL"
 
 # The upload and the release can lag a few seconds behind the action.
 got=""
+downloaded=0
 for attempt in 1 2 3 4 5 6; do
   got=""
-  rm -f released.apk
-  if curl -fsSL --retry 2 --retry-delay 5 -o released.apk "$URL"; then
-    got="$(sha256sum released.apk | awk '{print $1}')"
+  if curl -fsSL --retry 2 --retry-delay 5 -o "$TMP" "$URL"; then
+    downloaded=1
+    got="$(sha256sum "$TMP" | awk '{print $1}')"
     if [ "$got" = "$WANT" ]; then
       echo "released APK sha256 $got matches the checked APK"
       exit 0
@@ -43,12 +47,18 @@ done
 echo "released APK sha256 '${got}' does not match the checked APK '$WANT'" >&2
 echo "release: https://github.com/${REPO}/releases/tag/${TAG}" >&2
 
-# A bad or unreadable asset must not stay downloadable: delete it.
+# Only a file we could really read is a bad upload. A failed download says
+# nothing about the asset, so leave it alone.
+if [ "$downloaded" != 1 ]; then
+  echo "could not read the released APK, so the asset is left in place" >&2
+  exit 1
+fi
+
 asset_id="$(curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN:-}" \
   -H "Accept: application/vnd.github+json" "$API" \
   | python3 -c 'import json, sys
 d = json.load(sys.stdin)
-print(next((a["id"] for a in d.get("assets", []) if a["name"] == sys.argv[1]), ""))' "$NAME")" || asset_id=""
+print(next((a["id"] for a in d.get("assets", []) if a["name"] == sys.argv[1]), ""))' "$NAME") " || asset_id=""
 
 if [ -z "$asset_id" ]; then
   echo "no $NAME asset found on $TAG, nothing to remove" >&2
