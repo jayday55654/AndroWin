@@ -1,0 +1,108 @@
+name: Build AndroWin APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag for a manual run (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: assembleDebug
+    # The payload download, patchelf pass and Gradle build share one run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Only a v* tag needs the write scope, for the GitHub Release upload.
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install payload tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            patchelf binutils python3 dpkg curl xz-utils
+          patchelf --version
+          readelf --version | head -n 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      # Runs before Gradle on purpose: assembleDebug must see the packed
+      # jniLibs and assets, so the APK needs no Termux setup on the phone.
+      - name: Fetch and pack ARM64 payload
+        run: python3 scripts/fetch_and_pack_cloud.py --verbose
+
+      - name: Show packed payload
+        run: |
+          du -sh app/src/main/jniLibs/arm64-v8a app/src/main/assets || true
+          ls -l app/src/main/assets || true
+          ls app/src/main/jniLibs/arm64-v8a | wc -l
+
+      - name: Build debug APK with Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          arguments: assembleDebug
+
+      - name: Show APK
+        run: ls -l app/build/outputs/apk/debug/ || true
+
+      - name: Upload self-contained debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AndroWin-Full-arm64-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # A v* tag or a manual run turns the same APK into a ready-to-run release.
+      - name: Attach APK to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          name: AndroWin ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          body: |
+            AndroWin - Windows 11 ARM64 on an ARM64 Android phone, with no Termux setup.
+
+            `AndroWin-Full-arm64-debug.apk` holds QEMU, the 64 MB UEFI firmware,
+            VirtIO/ANGLE and the Wine game engine. The app also downloads the
+            Windows 11 ARM64 ISO and the VirtIO driver ISO for you.
+
+            ### Supported phone chips
+
+            | Chip vendor | Families | GPU path |
+            | --- | --- | --- |
+            | Qualcomm Snapdragon | 4/6/7/8 series | Adreno modern or legacy: Turnip Vulkan, GL 4.3 or 3.3 |
+            | MediaTek | Dimensity and Helio | Mali: Vortek system Vulkan, never Turnip, GL 3.3 |
+            | Samsung Exynos | Xclipse (RDNA) | Vortek system Vulkan, GL 4.1 |
+            | Google Tensor | Tensor G1-G5 | Mali: Vortek system Vulkan, GL 3.3 |
+            | Unisoc | T-series and entry chips | PowerVR/ANGLE with WineD3D, GL 3.3 |
+
+            RAM tiers: 3 GB class (1280 MB VM, 960x540), 4 GB (1536 MB, 1024x576),
+            6-8 GB (45%, 1280x720), 12 GB and more (50% up to 6144 MB, 1600x900).
+
+            "Auto (Recommended)" reads the GPU and the RAM of the phone and sets
+            every engine flag. Advanced users can change the tier, the GPU family,
+            the graphics API and the Box64 preset by hand.
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
