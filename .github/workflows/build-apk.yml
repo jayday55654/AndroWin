@@ -117,11 +117,19 @@ jobs:
       - name: Show APK
         run: ls -l app/build/outputs/apk/debug/ || true
 
+      # The release notes name the file, so ship the APK with that name.
+      - name: Name the release APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/AndroWin-Full-arm64-debug.apk
+          ls -l dist
+
       - name: Upload self-contained debug APK
         uses: actions/upload-artifact@v4
         with:
           name: AndroWin-Full-arm64-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: dist/AndroWin-Full-arm64-debug.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -155,6 +163,6 @@ jobs:
             "Auto (Recommended)" reads the GPU and the RAM of the phone and sets
             every engine flag. Advanced users can change the tier, the GPU family,
             the graphics API and the Box64 preset by hand.
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: dist/AndroWin-Full-arm64-debug.apk
           fail_on_unmatched_files: true
           generate_release_notes: true
