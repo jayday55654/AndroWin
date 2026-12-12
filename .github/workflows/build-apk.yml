@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag for a manual run (e.g. v1.0.0)'
+        description: 'Release tag for a manual run (e.g. v1.0.4). Required.'
         required: false
-        default: 'v1.0.0'
+        default: ''
 
 permissions:
   contents: read
@@ -128,67 +128,12 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk dist/AndroWin-Full-arm64-debug.apk
           ls -l dist
 
-      # The install notes and the README name one file for one package with one
-      # minimum API level. Read those facts back out of the real APK, so a broken
-      # build stops here and never reaches the release.
+      # Read the name, the package and the version back out of the real APK.
+      # A broken build stops here and never reaches the release.
       - name: Check the APK before release
         env:
           EXPECTED_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.event_name == 'workflow_dispatch' && inputs.version || '') }}
-        run: |
-          set -euo pipefail
-          APK="dist/AndroWin-Full-arm64-debug.apk"
-          EXPECTED_NAME="AndroWin-Full-arm64-debug.apk"
-          EXPECTED_PKG="com.jayday.androwin"
-          EXPECTED_MIN_SDK="26"
-
-          fail() { echo "APK check failed: $*" >&2; exit 1; }
-
-          # 1. File name: the one the release notes and the README promise.
-          [ -f "$APK" ] || fail "missing $APK"
-          base="$(basename "$APK")"
-          [ "$base" = "$EXPECTED_NAME" ] || fail "APK is named $base, notes promise $EXPECTED_NAME"
-          grep -qF "$EXPECTED_NAME" README.md \
-            || fail "README.md does not name $EXPECTED_NAME"
-          grep -qF "files: dist/$EXPECTED_NAME" .github/workflows/build-apk.yml \
-            || fail "the release step does not attach dist/$EXPECTED_NAME"
-
-          # 2. Package name and minSdk, read from the manifest inside the APK.
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1)"
-          [ -n "$AAPT2" ] || fail "no aapt2 under $SDK_ROOT/build-tools"
-          echo "using $AAPT2"
-          BADGING="$("$AAPT2" dump badging "$APK")"
-          printf '%s\n' "$BADGING" | head -n 20
-
-          pkg="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-          [ "$pkg" = "$EXPECTED_PKG" ] || fail "package is '$pkg', expected '$EXPECTED_PKG'"
-
-          # Older aapt prints sdkVersion, newer aapt2 prints minSdkVersion.
-          min_sdk="$(printf '%s\n' "$BADGING" | sed -n "s/^\(minSdkVersion\|sdkVersion\):'\([^']*\)'.*/\2/p")"
-          [ "$min_sdk" = "$EXPECTED_MIN_SDK" ] || fail "minSdk is '$min_sdk', expected '$EXPECTED_MIN_SDK'"
-
-          # 3. The version inside the APK must be the release tag.
-          want_version="${EXPECTED_VERSION#v}"
-          apk_version="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='[^']*' versionCode='[^']*' versionName='\([^']*\)'.*/\1/p")"
-          if [ -n "$want_version" ]; then
-            [ "$apk_version" = "$want_version" ] \
-              || fail "APK versionName is '$apk_version', release tag is '$want_version'"
-          else
-            echo "no release tag, so the app version is not checked"
-          fi
-
-          # 4. arm64 native libraries must be inside the APK.
-          libs="$(python3 -c 'import sys, zipfile
-          print(sum(1 for n in zipfile.ZipFile(sys.argv[1]).namelist()
-                    if n.startswith("lib/arm64-v8a/") and n.endswith(".so")))' "$APK")"
-          [ "${libs:-0}" -gt 0 ] || fail "no lib/arm64-v8a/*.so inside $APK"
-
-          echo "name:      $base"
-          echo "package:   $pkg"
-          echo "minSdk:    $min_sdk"
-          echo "version:   $apk_version"
-          echo "arm64 libs: $libs"
-          echo "all APK checks passed"
+        run: bash scripts/check_build_apk.sh
 
       - name: Upload self-contained debug APK
         uses: actions/upload-artifact@v4
@@ -211,7 +156,7 @@ jobs:
           generate_release_notes: true
 
       # The release must hold the same bytes as the APK the check passed on.
-      # A wrong or cut-off upload fails the run and loses the bad asset.
+      # A wrong upload fails the run and loses the bad asset.
       - name: Verify the released APK sha256
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
