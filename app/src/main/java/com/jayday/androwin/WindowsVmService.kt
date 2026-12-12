@@ -173,7 +173,7 @@ object AndroWinPaths {
         if (preferred.isFile && preferred.length() > 0L) return preferred
         return dir.listFiles()?.firstOrNull {
             it.isFile && it.length() > 0L &&
-                it.name.lowercase().startsWith("virtio") &&
+                it.name.lowercase().contains("virtio") &&
                 it.name.lowercase().endsWith(".iso")
         }
     }
