@@ -29,6 +29,10 @@ jobs:
     # Only a v* tag needs the write scope, for the GitHub Release upload.
     permissions:
       contents: write
+    # The one place that decides the app version: the tag, or the manual
+    # input. Empty on a branch run, and then the app keeps its local 1.0.0.
+    env:
+      APP_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.event_name == 'workflow_dispatch' && inputs.version || '') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -118,8 +122,6 @@ jobs:
       # Uses the committed wrapper, exactly as a developer would after a clone.
       # The release tag becomes the app version, so the phone shows it too.
       - name: Build debug APK with ./gradlew
-        env:
-          APP_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.event_name == 'workflow_dispatch' && inputs.version || '') }}
         run: ./gradlew assembleDebug -PappVersionName="$APP_VERSION"
 
       - name: Show APK
@@ -137,7 +139,7 @@ jobs:
       # A broken build stops here and never reaches the release.
       - name: Check the APK before release
         env:
-          EXPECTED_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.event_name == 'workflow_dispatch' && inputs.version || '') }}
+          EXPECTED_VERSION: ${{ env.APP_VERSION }}
         run: bash scripts/check_build_apk.sh
 
       - name: Upload self-contained debug APK
@@ -153,8 +155,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
-          name: AndroWin ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          tag_name: ${{ env.APP_VERSION }}
+          name: AndroWin ${{ env.APP_VERSION }}
           body_path: .github/release-body.md
           files: dist/AndroWin-Full-arm64-debug.apk
           fail_on_unmatched_files: true
@@ -167,5 +169,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          TAG: ${{ env.APP_VERSION }}
         run: bash scripts/verify_release_apk.sh
