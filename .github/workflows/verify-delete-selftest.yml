@@ -1,0 +1,94 @@
+name: Verify gate self-test (temporary)
+
+# Proves the delete branch of scripts/verify_release_apk.sh against the real
+# GitHub API: a throwaway release gets a wrong APK, the script must remove that
+# asset and fail, and the release itself must survive. Temporary file.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make a throwaway release with a deliberately wrong asset
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TAG=v0.0.0-verifytest
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          printf 'this is not the checked APK\n' > /tmp/wrong.bin
+          release_id="$(curl -fsS -X POST \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/releases" \
+            -d "{\"tag_name\":\"$TAG\",\"name\":\"verify delete self-test\",\"target_commitish\":\"$SHA\",\"prerelease\":true,\"draft\":false}" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+          echo "RELEASE_ID=$release_id" >> "$GITHUB_ENV"
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @/tmp/wrong.bin \
+            "https://uploads.github.com/repos/$REPO/releases/$release_id/assets?name=AndroWin-Full-arm64-debug.apk" > /dev/null
+          curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases/$release_id" \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); print("assets before:", [(a["name"], a["size"]) for a in d["assets"]])'
+
+      - name: Put a different APK where the script looks for the checked one
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          printf 'checked APK bytes, not the released bytes\n' > dist/AndroWin-Full-arm64-debug.apk
+          sha256sum dist/AndroWin-Full-arm64-debug.apk
+
+      - name: Run the verify script, which must remove the asset and fail
+        id: verify
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash scripts/verify_release_apk.sh
+
+      - name: Assert the asset is gone, the download is gone, the release stayed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OUTCOME: ${{ steps.verify.outcome }}
+        run: |
+          set -euo pipefail
+          echo "verify step outcome: $OUTCOME"
+          [ "$OUTCOME" = "failure" ] || { echo "the script did not fail" >&2; exit 1; }
+          curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases/$RELEASE_ID" \
+            | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+names=[a["name"] for a in d.get("assets",[])]
+print("assets after:", names)
+raise SystemExit(0 if names == [] else 1)'
+          code="$(curl -s -o /dev/null -w '%{http_code}' -L \
+            "https://github.com/$REPO/releases/download/$TAG/AndroWin-Full-arm64-debug.apk")"
+          echo "download status: $code"
+          [ "$code" = "404" ] || { echo "the wrong asset is still downloadable" >&2; exit 1; }
+          echo "the script removed the wrong asset, kept the release, and failed the run"
+
+      - name: Clean up the self-test release and tag
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_ID:-}" ]; then echo "no test release to remove"; exit 0; fi
+          curl -fsS -X DELETE -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases/$RELEASE_ID" && echo "test release removed"
+          curl -s -o /dev/null -w 'tag delete status: %{http_code}\n' -X DELETE \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$REPO/git/refs/tags/$TAG"
