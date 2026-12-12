@@ -1,0 +1,35 @@
+# Windows / ISO / disk images and firmware
+*.iso
+*.qcow2
+*.fd
+
+# Staged native payload (large prebuilt binaries, produced by scripts/pack_jni_libs.py)
+app/src/main/jniLibs/**/*.so
+app/src/main/jniLibs/
+
+# Build output
+/build/
+/app/build/
+*.apk
+*.aab
+
+# Gradle
+.gradle/
+gradle-app.setting
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Local machine config
+local.properties
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Logs and OS noise
+*.log
+.DS_Store
+Thumbs.db
