@@ -147,6 +147,16 @@ jobs:
             VirtIO/ANGLE and the Wine game engine. The app also downloads the
             Windows 11 ARM64 ISO and the VirtIO driver ISO for you.
 
+            ### Install
+
+            1. This APK runs on **arm64 phones only**. A 32-bit phone cannot install it.
+            2. Use **Android 8.0 or newer**.
+            3. Android 14 and newer show "built for an older version of Android". Tap
+               **Install anyway**.
+            4. **Allow notifications** when the app asks. The VM and the game engine show
+               their progress in the notification.
+            5. Free at least **8 GB** before you download the Windows 11 ARM64 ISO.
+
             ### Supported phone chips
 
             | Chip vendor | Families | GPU path |
