@@ -58,7 +58,7 @@ asset_id="$(curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN:-}" \
   -H "Accept: application/vnd.github+json" "$API" \
   | python3 -c 'import json, sys
 d = json.load(sys.stdin)
-print(next((a["id"] for a in d.get("assets", []) if a["name"] == sys.argv[1]), ""))' "$NAME") " || asset_id=""
+print(next((a["id"] for a in d.get("assets", []) if a["name"] == sys.argv[1]), ""))' "$NAME")" || asset_id=""
 
 if [ -z "$asset_id" ]; then
   echo "no $NAME asset found on $TAG, nothing to remove" >&2
