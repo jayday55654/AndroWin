@@ -111,8 +111,11 @@ jobs:
           ls app/src/main/jniLibs/arm64-v8a | wc -l
 
       # Uses the committed wrapper, exactly as a developer would after a clone.
+      # The release tag becomes the app version, so the phone shows it too.
       - name: Build debug APK with ./gradlew
-        run: ./gradlew assembleDebug
+        env:
+          APP_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.event_name == 'workflow_dispatch' && inputs.version || '') }}
+        run: ./gradlew assembleDebug -PappVersionName="$APP_VERSION"
 
       - name: Show APK
         run: ls -l app/build/outputs/apk/debug/ || true
@@ -129,6 +132,8 @@ jobs:
       # minimum API level. Read those facts back out of the real APK, so a broken
       # build stops here and never reaches the release.
       - name: Check the APK before release
+        env:
+          EXPECTED_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.event_name == 'workflow_dispatch' && inputs.version || '') }}
         run: |
           set -euo pipefail
           APK="dist/AndroWin-Full-arm64-debug.apk"
@@ -162,7 +167,17 @@ jobs:
           min_sdk="$(printf '%s\n' "$BADGING" | sed -n "s/^\(minSdkVersion\|sdkVersion\):'\([^']*\)'.*/\2/p")"
           [ "$min_sdk" = "$EXPECTED_MIN_SDK" ] || fail "minSdk is '$min_sdk', expected '$EXPECTED_MIN_SDK'"
 
-          # 3. arm64 native libraries must be inside the APK.
+          # 3. The version inside the APK must be the release tag.
+          want_version="${EXPECTED_VERSION#v}"
+          apk_version="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='[^']*' versionCode='[^']*' versionName='\([^']*\)'.*/\1/p")"
+          if [ -n "$want_version" ]; then
+            [ "$apk_version" = "$want_version" ] \
+              || fail "APK versionName is '$apk_version', release tag is '$want_version'"
+          else
+            echo "no release tag, so the app version is not checked"
+          fi
+
+          # 4. arm64 native libraries must be inside the APK.
           libs="$(python3 -c 'import sys, zipfile
           print(sum(1 for n in zipfile.ZipFile(sys.argv[1]).namelist()
                     if n.startswith("lib/arm64-v8a/") and n.endswith(".so")))' "$APK")"
@@ -171,6 +186,7 @@ jobs:
           echo "name:      $base"
           echo "package:   $pkg"
           echo "minSdk:    $min_sdk"
+          echo "version:   $apk_version"
           echo "arm64 libs: $libs"
           echo "all APK checks passed"
 
