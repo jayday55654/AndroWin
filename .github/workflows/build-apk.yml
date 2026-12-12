@@ -158,7 +158,8 @@ jobs:
           pkg="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
           [ "$pkg" = "$EXPECTED_PKG" ] || fail "package is '$pkg', expected '$EXPECTED_PKG'"
 
-          min_sdk="$(printf '%s\n' "$BADGING" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p")"
+          # Older aapt prints sdkVersion, newer aapt2 prints minSdkVersion.
+          min_sdk="$(printf '%s\n' "$BADGING" | sed -n "s/^\(minSdkVersion\|sdkVersion\):'\([^']*\)'.*/\2/p")"
           [ "$min_sdk" = "$EXPECTED_MIN_SDK" ] || fail "minSdk is '$min_sdk', expected '$EXPECTED_MIN_SDK'"
 
           # 3. arm64 native libraries must be inside the APK.
