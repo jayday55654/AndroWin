@@ -3,6 +3,19 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// The release tag sets the app version, so the installed app shows the same
+// version as the release. CI passes -PappVersionName=<tag>. A local build has no
+// tag, so it keeps the fallback below.
+val rawVersionName: String = (findProperty("appVersionName") as String?)?.trim().orEmpty()
+val appVersionName: String =
+    if (rawVersionName.isNotEmpty()) rawVersionName.removePrefix("v") else "1.0.0"
+val versionParts: List<Int> = appVersionName.split(".").map { it.toIntOrNull() ?: 0 }
+// Android needs a higher versionCode for each update: 1.0.2 -> 10002, 1.0.3 -> 10003.
+val appVersionCode: Int =
+    versionParts.getOrElse(0) { 0 } * 10000 +
+        versionParts.getOrElse(1) { 0 } * 100 +
+        versionParts.getOrElse(2) { 0 }
+
 android {
     namespace = "com.jayday.androwin"
     compileSdk = 35
@@ -13,8 +26,8 @@ android {
         // targetSdk 28 keeps the "untrusted_app" SELinux domain rules of Android 10-16
         // that let us execve() the staged QEMU binaries from nativeLibraryDir.
         targetSdk = 28
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             abiFilters += listOf("arm64-v8a")
