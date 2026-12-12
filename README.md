@@ -36,6 +36,18 @@ keeps a 4 GB phone from dying when both try to claim RAM.
 - No VNC app is needed: AndroWin has a built-in RFB 3.8 viewer with touch input.
   AVNC or bVNC is optional, for the "Open in External App" button.
 
+## Install the APK
+
+1. Download `AndroWin-Full-arm64-debug.apk` from the
+   [v1.0.0 release](https://github.com/jayday55654/AndroWin/releases/tag/v1.0.0).
+2. Install it on an arm64 phone with Android 8.0 or newer. A 32-bit phone cannot
+   install it.
+3. Android 14 and newer show "built for an older version of Android". Tap
+   **Install anyway**. The app targets Android 9 on purpose.
+4. Allow notifications when the app asks. The VM and the game engine show their
+   progress in the notification.
+5. Free at least 8 GB before you download the Windows 11 ARM64 ISO.
+
 ## Build
 
 ```bash
