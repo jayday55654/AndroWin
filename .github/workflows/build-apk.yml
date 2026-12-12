@@ -42,8 +42,49 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      # A clone must be able to run ./gradlew directly, so the wrapper jar and
+      # the executable bit live in the repo. This step writes them once; later
+      # runs find them and skip.
+      - name: Commit the Gradle wrapper
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          if [ -f gradle/wrapper/gradle-wrapper.jar ] && [ -x gradlew ]; then
+            echo "Gradle wrapper already committed"
+            exit 0
+          fi
+          gradle wrapper --gradle-version 8.9 --distribution-type bin
+          chmod +x gradlew
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gradlew gradlew.bat \
+            gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
+          git update-index --chmod=+x gradlew
+          if git diff --cached --quiet; then
+            echo "Nothing to commit"
+            exit 0
+          fi
+          git commit -m "Add the Gradle wrapper so ./gradlew works after a clone"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      # Install the SDK packages directly. The setup-android action fails to
+      # accept the licenses on the newer runner images.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER" || { echo "missing $SDKMANAGER" >&2; exit 1; }
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          ls "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools"
 
       # Runs before Gradle on purpose: assembleDebug must see the packed
       # jniLibs and assets, so the APK needs no Termux setup on the phone.
@@ -56,11 +97,9 @@ jobs:
           ls -l app/src/main/assets || true
           ls app/src/main/jniLibs/arm64-v8a | wc -l
 
-      - name: Build debug APK with Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-          arguments: assembleDebug
+      # Uses the committed wrapper, exactly as a developer would after a clone.
+      - name: Build debug APK with ./gradlew
+        run: ./gradlew assembleDebug
 
       - name: Show APK
         run: ls -l app/build/outputs/apk/debug/ || true
