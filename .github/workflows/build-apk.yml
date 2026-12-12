@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install payload tools
         run: |
@@ -48,9 +50,9 @@ jobs:
           gradle-version: '8.9'
 
       # A clone must be able to run ./gradlew directly, so the wrapper jar and
-      # the executable bit live in the repo. This step writes them once; later
-      # runs find them and skip.
-      - name: Commit the Gradle wrapper
+      # the executable bit live in the repo. Generated in a scratch build, so
+      # it does not need the Android SDK; later runs find it and skip.
+      - name: Generate the Gradle wrapper
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
@@ -58,17 +60,28 @@ jobs:
             echo "Gradle wrapper already committed"
             exit 0
           fi
-          gradle wrapper --gradle-version 8.9 --distribution-type bin
+          seed="$(mktemp -d)"
+          printf 'rootProject.name = "wrapper-seed"\n' > "$seed/settings.gradle.kts"
+          ( cd "$seed" && gradle wrapper --gradle-version 8.9 --distribution-type bin )
+          cp "$seed/gradle/wrapper/gradle-wrapper.jar" gradle/wrapper/gradle-wrapper.jar
           chmod +x gradlew
+          ls -l gradlew gradle/wrapper/gradle-wrapper.jar
+          ./gradlew --version | head -n 6
+
+      - name: Commit the Gradle wrapper
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add gradlew gradlew.bat \
             gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
           git update-index --chmod=+x gradlew
           if git diff --cached --quiet; then
-            echo "Nothing to commit"
+            echo "Gradle wrapper already committed"
             exit 0
           fi
+          git status --short
           git commit -m "Add the Gradle wrapper so ./gradlew works after a clone"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
