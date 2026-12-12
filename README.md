@@ -39,8 +39,7 @@ keeps a 4 GB phone from dying when both try to claim RAM.
 ## Build
 
 ```bash
-# 0. One time: the Gradle wrapper jar is not committed (Android Studio adds it)
-gradle wrapper --gradle-version 8.9
+# 0. Nothing to fetch: gradlew and gradle/wrapper/gradle-wrapper.jar are committed
 
 # 1. Stage the native payload
 python3 scripts/pack_jni_libs.py --source /path/to/arm64-payload
