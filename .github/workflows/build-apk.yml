@@ -125,6 +125,54 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk dist/AndroWin-Full-arm64-debug.apk
           ls -l dist
 
+      # The install notes and the README name one file for one package with one
+      # minimum API level. Read those facts back out of the real APK, so a broken
+      # build stops here and never reaches the release.
+      - name: Check the APK before release
+        run: |
+          set -euo pipefail
+          APK="dist/AndroWin-Full-arm64-debug.apk"
+          EXPECTED_NAME="AndroWin-Full-arm64-debug.apk"
+          EXPECTED_PKG="com.jayday.androwin"
+          EXPECTED_MIN_SDK="26"
+
+          fail() { echo "APK check failed: $*" >&2; exit 1; }
+
+          # 1. File name: the one the release notes and the README promise.
+          [ -f "$APK" ] || fail "missing $APK"
+          base="$(basename "$APK")"
+          [ "$base" = "$EXPECTED_NAME" ] || fail "APK is named $base, notes promise $EXPECTED_NAME"
+          grep -qF "$EXPECTED_NAME" README.md \
+            || fail "README.md does not name $EXPECTED_NAME"
+          grep -qF "files: dist/$EXPECTED_NAME" .github/workflows/build-apk.yml \
+            || fail "the release step does not attach dist/$EXPECTED_NAME"
+
+          # 2. Package name and minSdk, read from the manifest inside the APK.
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1)"
+          [ -n "$AAPT2" ] || fail "no aapt2 under $SDK_ROOT/build-tools"
+          echo "using $AAPT2"
+          BADGING="$("$AAPT2" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | head -n 20
+
+          pkg="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          [ "$pkg" = "$EXPECTED_PKG" ] || fail "package is '$pkg', expected '$EXPECTED_PKG'"
+
+          min_sdk="$(printf '%s\n' "$BADGING" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p")"
+          [ "$min_sdk" = "$EXPECTED_MIN_SDK" ] || fail "minSdk is '$min_sdk', expected '$EXPECTED_MIN_SDK'"
+
+          # 3. arm64 native libraries must be inside the APK.
+          libs="$(python3 -c 'import sys, zipfile
+          print(sum(1 for n in zipfile.ZipFile(sys.argv[1]).namelist()
+                    if n.startswith("lib/arm64-v8a/") and n.endswith(".so")))' "$APK")"
+          [ "${libs:-0}" -gt 0 ] || fail "no lib/arm64-v8a/*.so inside $APK"
+
+          echo "name:      $base"
+          echo "package:   $pkg"
+          echo "minSdk:    $min_sdk"
+          echo "arm64 libs: $libs"
+          echo "all APK checks passed"
+
       - name: Upload self-contained debug APK
         uses: actions/upload-artifact@v4
         with:
