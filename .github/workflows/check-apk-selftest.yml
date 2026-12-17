@@ -1,13 +1,13 @@
 name: "Self-test: APK check gates (wrong targetSdk)"
 
-# Dispatch only, by hand. Proves the targetSdk gate of
-# scripts/check_build_apk.sh against the real aapt2 from the Android SDK.
+# Dispatch only, by hand. Proves the gates of scripts/check_build_apk.sh
+# against the real aapt2 from the Android SDK.
 #
-# The run makes two small fake APKs with the right name, package, minSdk and
-# version: one with targetSdk 35 (wrong) and one with targetSdk 28 (right). The
-# check must fail the run on the 35 one with the targetSdk message, and must
-# get past the targetSdk gate on the 28 one. Nothing is published and no
-# release is touched; the fake APKs stay in the runner.
+# The run makes small fake APKs with the right name, package, minSdk,
+# targetSdk, version and an arm64 library. The complete one must pass every
+# gate. Each wrong one must fail on its own gate with the promised message.
+# Nothing is published and no release is touched; the fake APKs stay in the
+# runner.
 on:
   workflow_dispatch:
 
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   self-test:
-    name: wrong targetSdk must be rejected
+    name: all APK check gates must hold
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -34,76 +34,120 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-      - name: Make one fake APK with targetSdk 35 and one with 28
+      - name: Make fake APKs for the good case and each wrong gate
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           AAPT2="$SDK_ROOT/build-tools/35.0.0/aapt2"
           ANDROID_JAR="$SDK_ROOT/platforms/android-35/android.jar"
           test -x "$AAPT2" && test -f "$ANDROID_JAR"
-          for target in 35 28; do
-            sed "s/TARGET_SDK/$target/" > "/tmp/manifest-$target.xml" <<'XML'
+
+          make_apk() {
+            out="$1"; pkg="$2"; min="$3"; target="$4"; code="$5"; vname="$6"
+            cat > "/tmp/manifest-$out.xml" <<XML
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="com.jayday.androwin">
-              <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="TARGET_SDK" />
+              package="$pkg">
+              <uses-sdk android:minSdkVersion="$min" android:targetSdkVersion="$target" />
               <application android:label="AndroWin selftest" />
           </manifest>
           XML
-            "$AAPT2" link -o "/tmp/apk-$target.apk" \
-              --manifest "/tmp/manifest-$target.xml" \
+            "$AAPT2" link -o "/tmp/apk-$out.apk" \
+              --manifest "/tmp/manifest-$out.xml" \
               -I "$ANDROID_JAR" \
-              --min-sdk-version 26 --target-sdk-version "$target" \
-              --version-code 10007 --version-name 1.0.7
-            echo "fake APK with targetSdk $target:"
-            "$AAPT2" dump badging "/tmp/apk-$target.apk" | head -n 4
+              --min-sdk-version "$min" --target-sdk-version "$target" \
+              --version-code "$code" --version-name "$vname"
+          }
+
+          make_apk good        com.jayday.androwin 26 28 10007 1.0.7
+          make_apk bad-target  com.jayday.androwin 26 35 10007 1.0.7
+          make_apk bad-min     com.jayday.androwin 24 28 10007 1.0.7
+          make_apk bad-package com.example.other  26 28 10007 1.0.7
+          make_apk bad-version com.jayday.androwin 26 28 10006 1.0.6
+          make_apk bad-code    com.jayday.androwin 26 28 10006 1.0.7
+          make_apk bad-arch    com.jayday.androwin 26 28 10007 1.0.7
+          make_apk bad-nolib   com.jayday.androwin 26 28 10007 1.0.7
+
+          # 20-byte ELF headers: AArch64 (e_machine 183) and x86-64 (62).
+          python3 -c 'import struct; open("/tmp/lib-aarch64.so","wb").write(b"\x7fELF"+bytes([2,1,1])+b"\x00"*9+b"\x02\x00"+struct.pack("<H",183)+b"\x00"*40)'
+          python3 -c 'import struct; open("/tmp/lib-x8664.so","wb").write(b"\x7fELF"+bytes([2,1,1])+b"\x00"*9+b"\x02\x00"+struct.pack("<H",62)+b"\x00"*40)'
+
+          add_lib() {
+            python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1], "a"); z.write(sys.argv[2], "lib/arm64-v8a/libfake.so"); z.close()' \
+              "/tmp/apk-$1.apk" "$2"
+          }
+          add_lib good        /tmp/lib-aarch64.so
+          add_lib bad-target  /tmp/lib-aarch64.so
+          add_lib bad-min     /tmp/lib-aarch64.so
+          add_lib bad-package /tmp/lib-aarch64.so
+          add_lib bad-version /tmp/lib-aarch64.so
+          add_lib bad-code    /tmp/lib-aarch64.so
+          add_lib bad-arch    /tmp/lib-x8664.so
+          # bad-nolib stays without any library.
+
+          for f in good bad-target bad-min bad-package bad-version bad-code bad-arch bad-nolib; do
+            echo "== $f =="
+            "$AAPT2" dump badging "/tmp/apk-$f.apk" | head -n 4
           done
 
-      - name: Run the check on the targetSdk 35 APK, which must fail
-        id: check35
-        continue-on-error: true
+      - name: Run the check on the complete good APK, which must pass
         env:
           EXPECTED_VERSION: v1.0.7
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p dist
-          cp /tmp/apk-35.apk dist/AndroWin-Full-arm64-debug.apk
-          bash scripts/check_build_apk.sh 2>&1 | tee /tmp/check35.log
-          exit "${PIPESTATUS[0]}"
+          cp /tmp/apk-good.apk dist/AndroWin-Full-arm64-debug.apk
+          bash scripts/check_build_apk.sh 2>&1 | tee /tmp/good.log
+          grep -qF "all APK checks passed" /tmp/good.log
+          echo "the complete APK passed every gate"
 
-      - name: Assert the targetSdk 35 run failed on the targetSdk gate
-        env:
-          OUTCOME: ${{ steps.check35.outcome }}
+      - name: Run the check on each wrong APK, which must fail on its gate
         run: |
           set -euo pipefail
-          echo "check step outcome: $OUTCOME"
-          [ "$OUTCOME" = "failure" ] || { echo "the check did not fail" >&2; exit 1; }
-          grep -qF "APK check failed: targetSdk is '35', expected '28'" /tmp/check35.log \
-            || { echo "the run did not fail on the targetSdk gate" >&2; cat /tmp/check35.log >&2; exit 1; }
-          echo "the check stopped on targetSdk 35, as the gate must"
+          failures=0
+          expect_fail() {
+            label="$1"; apk="$2"; expected="$3"; want_version="${4-v1.0.7}"
+            cp "$apk" dist/AndroWin-Full-arm64-debug.apk
+            set +e
+            EXPECTED_VERSION="$want_version" bash scripts/check_build_apk.sh > "/tmp/$label.log" 2>&1
+            code=$?
+            set -e
+            if [ "$code" -eq 0 ]; then
+              echo "FAIL $label: the check accepted this APK" >&2
+              cat "/tmp/$label.log" >&2
+              failures=$((failures + 1))
+              return 0
+            fi
+            if ! grep -qF "$expected" "/tmp/$label.log"; then
+              echo "FAIL $label: the check did not print: $expected" >&2
+              cat "/tmp/$label.log" >&2
+              failures=$((failures + 1))
+              return 0
+            fi
+            echo "ok $label: $expected"
+          }
 
-      - name: Run the check on the targetSdk 28 APK as a control
-        id: check28
-        continue-on-error: true
-        env:
-          EXPECTED_VERSION: v1.0.7
-        run: |
-          set -uo pipefail
-          cp /tmp/apk-28.apk dist/AndroWin-Full-arm64-debug.apk
-          bash scripts/check_build_apk.sh 2>&1 | tee /tmp/check28.log
-          exit "${PIPESTATUS[0]}"
+          expect_fail targetSdk /tmp/apk-bad-target.apk "APK check failed: targetSdk is '35', expected '28'"
+          expect_fail minSdk /tmp/apk-bad-min.apk "APK check failed: minSdk is '24', expected '26'"
+          expect_fail package /tmp/apk-bad-package.apk "APK check failed: package is 'com.example.other', expected 'com.jayday.androwin'"
+          expect_fail versionName /tmp/apk-bad-version.apk "APK check failed: APK versionName is '1.0.6', release tag is '1.0.7'"
+          expect_fail versionCode /tmp/apk-bad-code.apk "APK check failed: APK versionCode is '10006', expected '10007'"
+          expect_fail noLibraries /tmp/apk-bad-nolib.apk "APK check failed: no lib/arm64-v8a/*.so inside"
+          expect_fail wrongArch /tmp/apk-bad-arch.apk "APK check failed: not an AArch64 ELF file: lib/arm64-v8a/libfake.so"
+          expect_fail noVersion /tmp/apk-good.apk "APK check failed: this manual run has no version input" ""
 
-      - name: Assert the targetSdk 28 control got past the targetSdk gate
-        env:
-          OUTCOME: ${{ steps.check28.outcome }}
-        run: |
-          set -euo pipefail
-          echo "control step outcome: $OUTCOME"
-          # This fake APK has no libraries, so it must stop on the arm64 gate.
-          grep -qF "no lib/arm64-v8a/*.so inside" /tmp/check28.log \
-            || { echo "the control did not reach the arm64 gate" >&2; cat /tmp/check28.log >&2; exit 1; }
-          if grep -qF "targetSdk is" /tmp/check28.log; then
-            echo "the targetSdk gate rejected a good targetSdk" >&2
-            exit 1
+          # A wrong file name is its own gate; call the script on that path.
+          cp /tmp/apk-good.apk /tmp/WrongName.apk
+          set +e
+          EXPECTED_VERSION=v1.0.7 bash scripts/check_build_apk.sh /tmp/WrongName.apk > /tmp/wrongName.log 2>&1
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ] || ! grep -qF "APK check failed: APK is named WrongName.apk, notes promise AndroWin-Full-arm64-debug.apk" /tmp/wrongName.log; then
+            echo "FAIL wrongName: the check did not reject a wrong file name" >&2
+            cat /tmp/wrongName.log >&2
+            failures=$((failures + 1))
+          else
+            echo "ok wrongName: APK check failed: APK is named WrongName.apk, notes promise AndroWin-Full-arm64-debug.apk"
           fi
-          echo "targetSdk 28 passed the gate; only the missing libraries stopped it"
-          echo "the gate rejects targetSdk 35 and accepts targetSdk 28"
+
+          [ "$failures" -eq 0 ] || { echo "$failures gate case(s) failed" >&2; exit 1; }
+          echo "every gate rejects its wrong APK with the promised message"

@@ -85,7 +85,8 @@ with zipfile.ZipFile(path) as z:
         if not (name.startswith("lib/arm64-v8a/") and name.endswith(".so")):
             continue
         libs += 1
-        head = z.read(name)[:20]
+        with z.open(name) as handle:
+            head = handle.read(20)
         ok = (
             len(head) == 20
             and head[:4] == b"\x7fELF"
